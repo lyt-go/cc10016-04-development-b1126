@@ -8,6 +8,7 @@ from app.cross_module import (
     build_annual_summary,
     build_migration_from_locations,
     check_device_signal_for_locations,
+    habitat_impact_pipeline,
     link_genetic_to_research,
     link_rescue_to_species,
     trigger_threat_from_patrol,
@@ -85,6 +86,24 @@ def get_annual_summary(year: int):
     """汇总全年多源数据生成年度总结。"""
     result = build_annual_summary(year)
     return result
+
+
+@router.post("/habitat-impact/pipeline")
+def run_habitat_impact_pipeline(
+    zone: str | None = None,
+    activate_regime: str | None = None,
+    issue_assessment_id: int | None = None,
+    issued_by: str = "",
+    handling: str | None = None,
+):
+    """一次跑通片区影响判定、威胁评估签发和复查派工。"""
+    return habitat_impact_pipeline(
+        zone=zone,
+        activate_regime=activate_regime,
+        issue_assessment_id=issue_assessment_id,
+        issued_by=issued_by,
+        handling=handling,
+    )
 
 
 @router.get("/overview/data-quality")

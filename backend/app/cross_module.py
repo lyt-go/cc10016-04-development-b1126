@@ -9,14 +9,16 @@
   6. tracking_device -> location_record    : 设备信号状态影响数据质量标注
   7. genetic_sample -> research_output     : 遗传分析推动研究成果产出
   8. data_analysis + others -> annual_summary : 多源汇总为年度报告
+  9. habitat_survey -> threat_assessment -> habitat_survey : 片区影响判定、签发复核与复查派工
 """
 from __future__ import annotations
 
 import math
 from datetime import datetime, date
-from typing import Any
+from typing import Any, Iterable
 
 from app.services import service_for
+from app.services.habitat_impact import habitat_impact_service
 
 
 def build_migration_from_locations(track_individual: str) -> dict[str, Any]:
@@ -351,6 +353,115 @@ def build_annual_summary(year: int) -> dict[str, Any]:
         },
         "annual_summary_entry": summary,
     }
+
+
+def habitat_impact_pipeline(
+    *,
+    survey_ids: Iterable[int] | None = None,
+    zone: str | None = None,
+    activate_regime: str | None = None,
+    issue_assessment_id: int | None = None,
+    issued_by: str = "",
+    handling: str | None = None,
+) -> dict[str, Any]:
+    """一次跑通“调查核定 -> 威胁评估签发 -> 复查派工”的完整链路。
+
+    - 可按 zone 批量对已报告调查建立正式判定，对调查中调查只做试算；
+    - 可先切换阈值版本（例如进入雨季 500 米），再复核在途评估；
+    - 签发回执会同步成调查组的复查待办，返回本轮可派工清单。
+    """
+    from app.store import store
+
+    result: dict[str, Any] = {"steps": [], "errors": []}
+    if activate_regime:
+        policy = habitat_impact_service.activate_policy(regime=activate_regime, actor=issued_by)
+        result["steps"].append({
+            "step": "activate_policy",
+            "regime": policy["regime"],
+            "threshold_m": policy["threshold_m"],
+        })
+
+    if survey_ids is None and zone:
+        survey_ids = [
+            int(row["id"]) for row in store.rows("habitat_survey")
+            if row.get("调查区域") == zone
+        ]
+    determinations = []
+    for survey_id in survey_ids or []:
+        survey = store.find("habitat_survey", int(survey_id))
+        if survey is None:
+            result["errors"].append(f"调查 {survey_id} 不存在")
+            continue
+        try:
+            determination = habitat_impact_service.create_determination(
+                int(survey_id),
+                formal=survey.get("status") == "已报告",
+                trial=survey.get("status") != "已报告",
+                actor=issued_by,
+            )
+        except ValueError as error:
+            result["errors"].append(str(error))
+            continue
+        determinations.append(determination)
+        result["steps"].append({
+            "step": "determine",
+            "survey_id": survey_id,
+            "determination_id": determination["id"],
+            "result": determination["result"],
+            "trial": determination["trial"],
+            "threshold_m": determination["threshold_m"],
+        })
+
+    assessments = []
+    announced = []
+    for determination in determinations:
+        if determination["trial"] or determination["impacted"] is not True:
+            continue
+        try:
+            submitted = habitat_impact_service.submit_determination(
+                determination["id"], actor=issued_by)
+        except ValueError as error:
+            result["errors"].append(str(error))
+            continue
+        assessments.append(submitted["assessment"])
+        result["steps"].append({
+            "step": "submit",
+            "determination_id": determination["id"],
+            "assessment_id": submitted["assessment"]["id"],
+        })
+
+    receipts = []
+    targets = list(assessments)
+    if issue_assessment_id is not None:
+        assessment = store.find("threat_assessment", int(issue_assessment_id))
+        if assessment is not None and assessment not in targets:
+            targets.append(assessment)
+    for assessment in targets:
+        try:
+            issued = habitat_impact_service.issue_assessment(
+                int(assessment["id"]), issued_by=issued_by, handling=handling)
+        except ValueError as error:
+            result["errors"].append(str(error))
+            continue
+        receipts.append(issued["receipt"])
+        announced.append({
+            "assessment_id": assessment["id"],
+            "receipt_id": issued["receipt"]["id"],
+            "recheck_zones": issued["receipt"]["recheck_zones"],
+            "supplement_zones": issued["receipt"]["supplement_zones"],
+        })
+        result["steps"].append({
+            "step": "issue",
+            "assessment_id": assessment["id"],
+            "receipt_id": issued["receipt"]["id"],
+        })
+
+    result["determinations"] = determinations
+    result["assessments"] = assessments
+    result["receipts"] = receipts
+    result["announced"] = announced
+    result["rechecks"] = habitat_impact_service.list_rechecks(zone=zone)
+    return result
 
 
 def _haversine_distance(lat1: float, lng1: float, lat2: float, lng2: float) -> float:

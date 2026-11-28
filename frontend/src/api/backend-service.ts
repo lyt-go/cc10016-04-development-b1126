@@ -114,3 +114,78 @@ export async function loadDataQuality(): Promise<any> {
   if (!response.ok) throw new Error('数据质量概览读取失败')
   return await response.json()
 }
+
+// 片区影响判定 / 威胁评估签发 / 复查派工
+export async function loadThresholdPolicies(): Promise<any> {
+  const response = await request('/api/habitat-impact/policies')
+  if (!response.ok) throw new Error('保护阈值读取失败')
+  return await response.json()
+}
+
+export async function activateThresholdPolicy(regime: string, actor = ''): Promise<any> {
+  const response = await request('/api/habitat-impact/policies/activate', {
+    method: 'POST',
+    body: JSON.stringify({ regime, actor }),
+  })
+  return await response.json()
+}
+
+export async function listDeterminations(params: Record<string, string> = {}): Promise<any> {
+  const query = new URLSearchParams(params).toString()
+  const response = await request(`/api/habitat-impact/determinations?${query}`)
+  if (!response.ok) throw new Error('片区影响判定读取失败')
+  return await response.json()
+}
+
+export async function createDetermination(payload: Record<string, unknown>): Promise<any> {
+  const response = await request('/api/habitat-impact/determinations', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+  return await response.json()
+}
+
+export async function issueAssessment(
+  assessmentId: number,
+  handling: 'continue' | 'supplement',
+  issuedBy = '',
+): Promise<any> {
+  const response = await request(`/api/habitat-impact/assessments/${assessmentId}/issue`, {
+    method: 'POST',
+    body: JSON.stringify({ handling, issued_by: issuedBy }),
+  })
+  return await response.json()
+}
+
+export async function loadAssessmentReceipt(assessmentId: number): Promise<any> {
+  const response = await request(`/api/habitat-impact/assessments/${assessmentId}/receipt`)
+  if (!response.ok) throw new Error('签发回执读取失败')
+  return await response.json()
+}
+
+export async function listRechecks(params: Record<string, string> = {}): Promise<any> {
+  const query = new URLSearchParams(params).toString()
+  const response = await request(`/api/habitat-impact/rechecks?${query}`)
+  if (!response.ok) throw new Error('复查待办读取失败')
+  return await response.json()
+}
+
+export async function claimRecheck(
+  recheckId: number,
+  assignee: string,
+  zones: string[],
+): Promise<any> {
+  const response = await request(`/api/habitat-impact/rechecks/${recheckId}/claim`, {
+    method: 'POST',
+    body: JSON.stringify({ assignee, zones }),
+  })
+  return await response.json()
+}
+
+export async function startSupplement(recheckId: number, assignee: string): Promise<any> {
+  const response = await request(`/api/habitat-impact/rechecks/${recheckId}/supplement`, {
+    method: 'POST',
+    body: JSON.stringify({ assignee }),
+  })
+  return await response.json()
+}
